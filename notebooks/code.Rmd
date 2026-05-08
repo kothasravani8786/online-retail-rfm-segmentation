@@ -1,0 +1,360 @@
+---
+title: "Online Retail Customer Analysis"
+output:
+  pdf_document: default
+  html_notebook: default
+---
+
+## Introduction
+
+This project analyzes an online retail transaction dataset to understand customer purchasing behavior, sales trends, and customer value. The goal is to identify important customers, detect inactive customers, and generate business recommendations that can help improve revenue and retention.
+
+```{r setup, message=FALSE, warning=FALSE}
+library(readxl)
+library(dplyr)
+library(ggplot2)
+library(lubridate)
+library(scales)
+library(corrplot)
+```
+
+## Load the Data
+
+The dataset contains over 541,909 retail transactions across multiple countries. It includes customer purchases, product details, quantity ordered, unit price, invoice date, and country. This section loads the dataset and reviews its structure.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+data <- read_excel("../data/Online Retail.xlsx")
+
+head(data)
+str(data)
+```
+
+## Data Cleaning and Preparation
+
+Real-world data often contains missing values, cancelled orders, or invalid transactions. To improve analysis quality, records with missing Customer ID, non-positive quantity, and non-positive unit price were removed. A new variable called TotalAmount was created by multiplying Quantity and UnitPrice. These steps ensure that the analysis is based on valid transactions and reduces noise from incorrect or missing data.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+# Keep only valid customer purchases.
+# Returns/cancellations usually show up as non-positive quantity or price.
+data <- data %>%
+  filter(!is.na(CustomerID)) %>%
+  filter(Quantity > 0) %>%
+  filter(UnitPrice > 0) %>%
+  mutate(
+    InvoiceDate = as_datetime(InvoiceDate),
+    TotalAmount = Quantity * UnitPrice
+  )
+
+summary(data$TotalAmount)
+```
+
+## Monthly Revenue Trend
+
+This section analyzes how revenue changes over time. Monthly trends help identify seasonality, growth patterns, and peak sales periods.
+
+```{r}
+monthly_sales <- data %>%
+  mutate(Month = floor_date(InvoiceDate, "month")) %>%
+  group_by(Month) %>%
+  summarise(Revenue = sum(TotalAmount), .groups = "drop")
+
+monthly_sales
+
+p1 <- ggplot(monthly_sales, aes(x = Month, y = Revenue)) +
+  geom_line(color = "steelblue", linewidth = 1) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(
+    title = "Monthly Revenue Trend",
+    x = "Month",
+    y = "Revenue"
+  ) +
+  theme_minimal()
+
+p1
+
+ggsave("../visuals/monthly_revenue_trend.png",
+       plot = p1,
+       width = 8,
+       height = 5)
+```
+Revenue shows a clear upward trend during the second half of the year, with a sharp increase from September to November. This indicates strong seasonal demand, likely driven by holiday shopping and promotional campaigns. Businesses can leverage this pattern by increasing inventory, marketing spend, and staffing during peak months to maximize revenue.
+
+## Top Countries by Revenue
+
+This section identifies which countries contribute the most revenue. These insights help businesses target strong markets and expansion opportunities.
+
+```{r}
+country_revenue <- data %>%
+  group_by(Country) %>%
+  summarise(Revenue = sum(TotalAmount), .groups = "drop") %>%
+  arrange(desc(Revenue)) %>%
+  slice_head(n = 10)
+
+country_revenue
+
+p2 <- ggplot(country_revenue, aes(x = reorder(Country, Revenue), y = Revenue)) +
+  geom_col(fill = "darkorange") +
+  coord_flip() +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(
+    title = "Top 10 Countries by Revenue",
+    x = "Country",
+    y = "Revenue"
+  ) +
+  theme_minimal()
+
+p2
+
+ggsave("../visuals/top_countries_revenue.png",
+       plot = p2,
+       width = 8,
+       height = 5)
+```
+The United Kingdom dominates revenue generation by a significant margin, contributing the majority of total sales. Other countries like the Netherlands, EIRE, Germany, and France contribute comparatively smaller but still important shares. This suggests the business is heavily dependent on one primary market, and there is an opportunity to expand and strengthen presence in other regions.
+
+## Top Customers by Spending
+
+Some customers contribute significantly more revenue than others. Identifying top spenders helps businesses design loyalty programs and personalized offers.
+
+```{r}
+top_customers <- data %>%
+  group_by(CustomerID) %>%
+  summarise(TotalSpent = sum(TotalAmount), .groups = "drop") %>%
+  arrange(desc(TotalSpent)) %>%
+  slice_head(n = 10)
+
+top_customers
+
+p3 <- ggplot(top_customers, aes(x = reorder(as.factor(CustomerID), TotalSpent), y = TotalSpent)) +
+  geom_col(fill = "forestgreen") +
+  coord_flip() +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(
+    title = "Top 10 Customers by Spending",
+    x = "Customer ID",
+    y = "Total Spending"
+  ) +
+  theme_minimal()
+
+p3
+
+ggsave("../visuals/top_customers_spending.png",
+       plot = p3,
+       width = 8,
+       height = 5)
+```
+Customer ID 14646 is the highest spender, followed closely by 18102 and 17450. This indicates that a small number of customers generate a significant share of total revenue. For example, the top customer alone generates over $280,000 in sales. This highlights the importance of high-value customers, and retaining them through personalized engagement strategies can significantly impact overall business performance.
+
+## Data Modeling & Analysis
+In this section, we apply customer segmentation and predictive modeling techniques to identify valuable customers and understand inactivity risk.
+
+## Customer Segmentation using RFM Analysis
+
+RFM stands for Recency, Frequency, and Monetary value. It is a common business technique used to classify customers based on how recently they purchased, how often they buy, and how much they spend. RFM analysis helps segment customers into groups such as VIP, Loyal, At Risk, and Regular, enabling targeted business strategies.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+# Snapshot date is one day after the latest purchase in the dataset.
+snapshot_date <- max(data$InvoiceDate) + days(1)
+
+rfm <- data %>%
+  group_by(CustomerID) %>%
+  summarise(
+    Recency = as.numeric(snapshot_date - max(InvoiceDate), units = "days"),
+    Frequency = n_distinct(InvoiceNo),
+    Monetary = sum(TotalAmount),
+    .groups = "drop"
+  )
+
+head(rfm)
+summary(rfm)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+# Quartile-based RFM scores.
+# Lower recency is better, so recency is reverse-scored.
+rfm <- rfm %>%
+  mutate(
+    R_score = 5 - ntile(Recency, 4),
+    F_score = ntile(Frequency, 4),
+    M_score = ntile(Monetary, 4),
+    RFM_Score = paste(R_score, F_score, M_score, sep = "")
+  )
+
+head(rfm)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+# Simple business-oriented segmentation rules.
+rfm <- rfm %>%
+  mutate(
+    Segment = case_when(
+      R_score >= 4 & F_score >= 4 & M_score >= 4 ~ "VIP",
+      R_score >= 3 & F_score >= 3 ~ "Loyal",
+      R_score <= 2 & F_score >= 3 ~ "At Risk",
+      TRUE ~ "Regular"
+    )
+  )
+
+table(rfm$Segment)
+```
+
+## Segment distribution
+
+```{r}
+p4 <- ggplot(rfm, aes(x = Segment, fill = Segment)) +
+  geom_bar() +
+  labs(
+    title = "Customer Segments",
+    x = "Segment",
+    y = "Number of Customers"
+  ) +
+  theme_minimal()
+
+p4
+
+ggsave("../visuals/customer_segments.png",
+       plot = p4,
+       width = 8,
+       height = 5)
+```
+The majority of customers fall into the “Regular” category, while a smaller portion belongs to “VIP” and “Loyal” segments. Although VIP customers are fewer in number, they contribute high value and should be prioritized for retention. Meanwhile, the large number of “At Risk” customers indicates potential churn, requiring targeted re-engagement strategies.
+
+## Recency vs Monetary by segment
+
+```{r}
+p5 <- ggplot(rfm, aes(x = Recency, y = Monetary, color = Segment)) +
+  geom_point(alpha = 0.7) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(
+    title = "Recency vs Monetary by Segment",
+    x = "Recency (days)",
+    y = "Monetary Value"
+  ) +
+  theme_minimal()
+
+p5
+
+ggsave("../visuals/recency_vs_monetary.png",
+       plot = p5,
+       width = 8,
+       height = 5)
+```
+
+Customers with low recency (recent purchases) tend to have higher monetary value, especially within the VIP segment. In contrast, customers with high recency (long time since last purchase) show lower spending levels. This suggests that recent engagement is strongly associated with higher customer value and retention.
+
+## Inactive Customer Prediction
+
+Customers who have not purchased for more than 90 days were labeled inactive using a business rule. A logistic regression model was used to understand how customer behavior relates to inactivity risk.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+# This is a business rule, not true observed churn.
+# Customers with Recency > 90 days are labeled inactive.
+rfm <- rfm %>%
+  mutate(Inactive = ifelse(Recency > 90, 1, 0))
+
+table(rfm$Inactive)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+# This model estimates inactivity using Frequency and Monetary only.
+# Recency is excluded because it is used to define the inactivity flag.
+# Frequency and Monetary are log-transformed because retail customer spending is highly skewed.
+rfm <- rfm %>%
+  mutate(
+    LogFrequency = log1p(Frequency),
+    LogMonetary = log1p(Monetary)
+  )
+
+inactivity_model <- glm(
+  Inactive ~ LogFrequency + LogMonetary,
+  data = rfm,
+  family = "binomial"
+)
+
+summary(inactivity_model)
+```
+The model shows that both purchase frequency and monetary value have a significant negative relationship with inactivity. This means customers who buy more frequently and spend more are less likely to become inactive. Therefore, increasing customer engagement and purchase frequency can directly reduce churn risk.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+rfm <- rfm %>%
+  mutate(Inactivity_Prob = predict(inactivity_model, type = "response"))
+
+head(rfm)
+```
+
+The logistic regression model is used to quantify how customer behavior influences the probability of becoming inactive.
+
+```{r}
+p6 <- ggplot(rfm, aes(x = as.factor(Inactive), fill = as.factor(Inactive))) +
+  geom_bar() +
+  labs(
+    title = "Inactive Customer Distribution",
+    x = "Inactive Flag",
+    y = "Number of Customers"
+  ) +
+  theme_minimal()
+
+p6
+
+ggsave("../visuals/inactive_customer_distribution.png",
+       plot = p6,
+       width = 8,
+       height = 5)
+```
+A significant portion of customers are classified as inactive, indicating a potential retention issue. This highlights the need for proactive engagement strategies such as reminders, personalized offers, and targeted campaigns to bring inactive customers back. 
+
+## Correlation Analysis
+
+Correlation analysis helps measure relationships between customer behavior variables such as recency, frequency, spending, and inactivity.
+
+```{r}
+rfm_numeric <- rfm %>%
+  select(Recency, Frequency, Monetary, Inactive)
+
+cor_matrix <- cor(rfm_numeric)
+cor_matrix
+
+png("../visuals/correlation_heatmap.png",
+    width = 800,
+    height = 600)
+
+corrplot(cor_matrix,
+         method = "color",
+         addCoef.col = "black")
+
+dev.off()
+```
+```{r export-outputs, echo=FALSE}
+write.csv(rfm,
+          "../outputs/rfm_customer_segments.csv",
+          row.names = FALSE)
+
+write.csv(rfm,
+          "../outputs/inactive_customer_predictions.csv",
+          row.names = FALSE)
+```
+Recency has a strong positive correlation with inactivity (around 0.86), indicating that customers who haven’t purchased recently are highly likely to become inactive. Frequency and monetary value show negative relationships with inactivity, reinforcing the importance of keeping customers engaged and active.
+
+## Business Insights & Recommendations
+
+### Key Insights
+- Revenue is highly seasonal, with peak performance observed during the later months of the year(September - November).
+- The business is heavily dependent on the United Kingdom for revenue generation.
+- A small group of high-value customers contributes a large share of total sales.
+- Customer segmentation reveals a significant number of at-risk and inactive customers.
+- Customer engagement (frequency and recency) strongly influences retention and inactivity.
+
+### Recommendations
+- Implement loyalty programs and personalized offers to retain high-value (VIP and Loyal) customers.
+- Design targeted re-engagement campaigns for at-risk and inactive customers to reduce churn.
+- Expand marketing efforts in high-potential countries outside the United Kingdom.
+- Leverage seasonal trends by increasing promotions and inventory during peak months.
+- Encourage repeat purchases through discounts, subscriptions, or reward-based systems.
+
+### Business Impact
+- These strategies can improve customer retention, increase lifetime value, and stabilize revenue streams.
+- Data-driven decision-making allows the business to focus on high-impact customers and markets.
+
+## References
+- Online Retail Dataset (UCI Machine Learning Repository / Kaggle)
+- R packages: dplyr, ggplot2, lubridate, scales, corrplot

@@ -1,0 +1,18 @@
+Key Insights:
+
+1. Revenue shows strong seasonal growth during September–November.
+
+2. United Kingdom contributes the highest revenue share.
+
+3. VIP customers contribute a significant portion of total sales.
+
+4. Customer recency strongly influences inactivity risk.
+
+5. High-frequency customers are less likely to churn.
+
+Recommendations:
+
+- Improve retention strategies for at-risk customers
+- Introduce loyalty rewards for VIP customers
+- Expand into international markets
+- Increase seasonal marketing campaigns
