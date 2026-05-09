@@ -137,6 +137,8 @@ visuals/        -> Graphs and visualizations
 outputs/        -> Processed outputs and predictions
 references/     -> Dataset references
 
+---
+
 Author
 
 Sravani Kotha
